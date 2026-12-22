@@ -603,9 +603,16 @@ exports.LoadUtils = () => {
 
         if (options.waitUntilMsgSent) await sendMsgResultPromise;
 
-        return window
-            .require('WAWebCollections')
-            .Msg.get(window.WWebJS.getIdString(newMsgKey));
+        // WhatsApp may store the message we just sent under the chat's @lid address, so its key
+        // differs from the one built here. Fall back to the message id, which is the same in both:
+        // reporting a delivered message as missing makes callers send it again.
+        const { Msg } = window.require('WAWebCollections');
+        return (
+            Msg.get(window.WWebJS.getIdString(newMsgKey)) ||
+            (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
+                (m) => m?.id?.fromMe && m.id.id === newMsgKey.id,
+            )
+        );
     };
 
     window.WWebJS.editMessage = async (msg, content, options = {}) => {
