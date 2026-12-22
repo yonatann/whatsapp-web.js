@@ -417,14 +417,25 @@ class GroupChat extends Chat {
                 let descId = chat.groupMetadata.descId;
                 let newId = await window.require('WAWebMsgKey').newId();
                 try {
-                    await window
-                        .require('WAWebGroupModifyInfoJob')
-                        .setGroupDescription(
+                    const { setGroupDescription } = window.require(
+                        'WAWebGroupModifyInfoJob',
+                    );
+                    // Current WhatsApp Web takes one object, older builds four arguments.
+                    if (setGroupDescription.length <= 1) {
+                        await setGroupDescription({
+                            groupWid: chatWid,
+                            desc: description,
+                            newDescId: newId,
+                            prevDescId: descId,
+                        });
+                    } else {
+                        await setGroupDescription(
                             chatWid,
                             description,
                             newId,
                             descId,
                         );
+                    }
                     return true;
                 } catch (err) {
                     if (err.name === 'ServerStatusCodeError') return false;
