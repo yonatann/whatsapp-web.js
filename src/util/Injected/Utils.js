@@ -1008,7 +1008,12 @@ exports.LoadUtils = () => {
             const groupMetadata =
                 window.require('WAWebCollections').GroupMetadata ||
                 window.require('WAWebCollections').WAWebGroupMetadataCollection;
-            await groupMetadata.update(chatWid);
+            // A failed refresh keeps the metadata already loaded instead of failing the chat.
+            try {
+                await groupMetadata.update(chatWid);
+            } catch (err) {
+                console.warn('[getChatModel] group refresh failed', err);
+            }
             const { toPn } = window.require('WAWebLidMigrationUtils');
             const serializedMetadata = chat.groupMetadata.serialize();
             for (const p of serializedMetadata.participants || []) {
