@@ -947,12 +947,33 @@ exports.LoadUtils = () => {
         };
     };
 
+    /**
+     * Build a model per item, dropping the ones that fail, so one broken chat or contact does not
+     * cost the caller the whole list. Rejects when every item fails: that is an outage, not an
+     * empty account.
+     */
+    window.WWebJS.settleModels = async (label, items, build) => {
+        const results = await Promise.allSettled(
+            items.map(async (item) => build(item)),
+        );
+        const failed = results.filter((r) => r.status === 'rejected');
+        if (failed.length) {
+            if (failed.length === items.length) throw failed[0].reason;
+            console.warn(
+                `[${label}] skipped ${failed.length} of ${items.length}`,
+                failed[0].reason,
+            );
+        }
+        return results
+            .filter((r) => r.status === 'fulfilled')
+            .map((r) => r.value);
+    };
+
     window.WWebJS.getChats = async () => {
         const chats = window.require('WAWebCollections').Chat.getModelsArray();
-        const chatPromises = chats.map((chat) =>
+        return await window.WWebJS.settleModels('getChats', chats, (chat) =>
             window.WWebJS.getChatModel(chat),
         );
-        return await Promise.all(chatPromises);
     };
 
     window.WWebJS.getChannels = async () => {
@@ -1115,8 +1136,10 @@ exports.LoadUtils = () => {
         const contacts = window
             .require('WAWebCollections')
             .Contact.getModelsArray();
-        return Promise.all(
-            contacts.map(async (contact) => {
+        return window.WWebJS.settleModels(
+            'getContacts',
+            contacts,
+            async (contact) => {
                 if (contact.isBusiness || contact.isEnterprise) {
                     await window
                         .require('WAWebCollections')
@@ -1124,7 +1147,7 @@ exports.LoadUtils = () => {
                         .catch(() => {});
                 }
                 return window.WWebJS.getContactModel(contact);
-            }),
+            },
         );
     };
 
