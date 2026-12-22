@@ -2,6 +2,23 @@ exports.LoadUtils = () => {
     window.WWebJS = {};
 
     /**
+     * The serialized string of a WhatsApp id (chat id or message key), on old and new builds.
+     * Since July 2026 message keys have no `_serialized`: the text sits in a minified field that
+     * `toString()` returns. The field (`$1` today) is read only when it is a string: chat ids have a
+     * method of that name, and a plain copy of a key has the field but no `toString()`.
+     * @param {object|string|null|undefined} id
+     * @returns {string|undefined} undefined when there is no usable id, so callers can skip a lookup
+     */
+    window.WWebJS.getIdString = (id) => {
+        if (id == null) return undefined;
+        if (typeof id === 'string') return id || undefined;
+        if (typeof id._serialized === 'string') return id._serialized;
+        if (typeof id.$1 === 'string') return id.$1;
+        const text = String(id);
+        return text && !text.startsWith('[object') ? text : undefined;
+    };
+
+    /**
      * Helper function that compares between two WWeb versions. Its purpose is to help the developer to choose the correct code implementation depending on the comparison value and the WWeb version.
      * @param {string} lOperand The left operand for the WWeb version string to compare with
      * @param {string} operator The comparison operator
@@ -981,21 +998,21 @@ exports.LoadUtils = () => {
 
         model.lastMessage = null;
         if (model.msgs && model.msgs.length) {
-            const lastMessage = chat.lastReceivedKey
-                ? window
-                      .require('WAWebCollections')
-                      .Msg.get(chat.lastReceivedKey._serialized) ||
-                  (
-                      await window
-                          .require('WAWebCollections')
-                          .Msg.getMessagesById([
-                              chat.lastReceivedKey._serialized,
-                          ])
-                  )?.messages?.[0]
-                : null;
-            lastMessage &&
-                (model.lastMessage =
-                    window.WWebJS.getMessageModel(lastMessage));
+            // A last message that cannot be read must not cost the caller the whole chat.
+            try {
+                const { Msg } = window.require('WAWebCollections');
+                const lastKey = window.WWebJS.getIdString(chat.lastReceivedKey);
+                const lastMessage = lastKey
+                    ? Msg.get(lastKey) ||
+                      (await Msg.getMessagesById([lastKey]))?.messages?.[0]
+                    : null;
+                if (lastMessage) {
+                    model.lastMessage =
+                        window.WWebJS.getMessageModel(lastMessage);
+                }
+            } catch (err) {
+                console.warn('[getChatModel] last message unavailable', err);
+            }
         }
 
         delete model.msgs;
