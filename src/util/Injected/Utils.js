@@ -1131,53 +1131,61 @@ exports.LoadUtils = () => {
         });
     };
 
+    // Resolve a live Msg model from a serialized MsgKey string: the string get, then a scan of
+    // the loaded models by `String(id)`, then WhatsApp's database for messages not in memory.
+    //
+    // The database is keyed by the serialized string. `getMessagesById` hands its argument straight
+    // to IndexedDB, so a MsgKey object throws "The parameter is not a valid key" and `undefined`
+    // throws "No key or key range specified". Rows may be stored under the chat's other address
+    // (@lid instead of @c.us or the reverse), so that form of the key is tried too.
+    window.WWebJS.resolveMsgModelById = async (msgId) => {
+        if (msgId == null) return null;
+        const { Msg } = window.require('WAWebCollections');
+        let msg = Msg.get(msgId);
+        if (msg) return msg;
+        const idStr = window.WWebJS.getIdString(msgId) ?? String(msgId);
+        msg = (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
+            (m) => String(m?.id) === idStr,
+        );
+        if (msg) return msg;
+
+        let key = null;
+        const keyStrings = [idStr];
+        try {
+            key = window.require('WAWebMsgKey').fromString(idStr);
+            const alternate = window.WWebJS.getIdString(
+                window
+                    .require('WAWebLidMigrationUtils')
+                    .getAlternateMsgKey?.(key),
+            );
+            if (alternate && alternate !== idStr) keyStrings.push(alternate);
+        } catch {
+            // Not a parseable key, or no other address for it: the plain string is all there is.
+        }
+
+        for (const k of keyStrings) {
+            msg = Msg.get(k);
+            if (msg) return msg;
+        }
+        // The key object goes last, for builds whose lookup wanted one; today it is an invalid DB key.
+        for (const k of key ? [...keyStrings, key] : keyStrings) {
+            try {
+                msg = (await Msg.getMessagesById([k]))?.messages?.[0];
+                // An unknown key can come back as an empty placeholder: accept only what was asked.
+                if (msg && keyStrings.includes(String(msg.id))) return msg;
+            } catch (e) {
+                console.warn('[resolveMsgModelById] lookup failed', e?.name);
+            }
+        }
+        return null;
+    };
+
     /**
      * Resolves the media blob and metadata for a message.
      * Shared by downloadMedia and downloadMediaStream.
      * @param {string} msgId
      * @returns {Promise<{blob: Blob, mimetype: string, filename: string, filesize: number}|null>}
      */
-    // Resolve a live Msg model from a serialized MsgKey string.
-    //
-    // WAWeb changed the MsgKey model: `msgKey._serialized` is now `undefined`
-    // (the collection only indexes by a MsgKey *object*), so:
-    //   • `Msg.get(serializedString)` MISSES — it used to hit.
-    //   • `Msg.getMessagesById([serializedString])` no longer parses the
-    //     string into a key and calls `IDBObjectStore.get(undefined)`, which
-    //     throws "No key or key range specified" — the failure that made
-    //     get_message_media return "Error getting message media by message
-    //     key" for every media message.
-    // Resolve defensively: try the string get (cheap, still works on older
-    // builds), then scan the in-memory models by `String(id)` (covers every
-    // loaded message — all a media request can target), then rebuild a proper
-    // MsgKey via `WAWebMsgKey.fromString` for messages evicted from memory.
-    window.WWebJS.resolveMsgModelById = async (msgId) => {
-        if (msgId == null) return null;
-        const { Msg } = window.require('WAWebCollections');
-        let msg = Msg.get(msgId);
-        if (msg) return msg;
-        const idStr = String(msgId);
-        msg = (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
-            (m) => String(m?.id) === idStr,
-        );
-        if (msg) return msg;
-        try {
-            const key = window.require('WAWebMsgKey').fromString(idStr);
-            return (
-                Msg.get(key) ||
-                (await Msg.getMessagesById([key]))?.messages?.[0] ||
-                null
-            );
-        } catch (e) {
-            console.warn(
-                '[resolveMsgModelById] key-rebuild failed for',
-                idStr,
-                e,
-            );
-            return null;
-        }
-    };
-
     window.WWebJS.resolveMediaBlob = async (msgId) => {
         const msg = await window.WWebJS.resolveMsgModelById(msgId);
 
