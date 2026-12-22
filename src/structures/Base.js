@@ -21,17 +21,33 @@ class Base {
     }
 
     /**
-     * Normalizes a WhatsApp ID object so that `_serialized` is always defined.
-     * WhatsApp Web changed `_serialized` to `$1` in July 2026. This ensures
-     * backward compatibility so all downstream code can continue using `_serialized`.
+     * The serialized string of a WhatsApp id. Same rules as `window.WWebJS.getIdString`, which
+     * lives in the page and cannot be shared with this side.
+     * @param {object|string|null|undefined} id
+     * @returns {string|undefined}
+     */
+    static _idString(id) {
+        if (id == null) return undefined;
+        if (typeof id === 'string') return id || undefined;
+        if (typeof id._serialized === 'string') return id._serialized;
+        if (typeof id.$1 === 'string') return id.$1;
+        const text = String(id);
+        return text && !text.startsWith('[object') ? text : undefined;
+    }
+
+    /**
+     * Returns the id with `_serialized` always filled in. Message keys lost that field in July 2026.
+     * The copy keeps the id's prototype, so `toString()` still works on it.
      * @param {object} id
      * @returns {object}
      */
     static _normalizeId(id) {
-        if (id && id._serialized == null && id.$1 != null) {
-            return Object.assign({}, id, { _serialized: id.$1 });
-        }
-        return id;
+        if (!id || typeof id !== 'object' || id._serialized != null) return id;
+        const _serialized = Base._idString(id);
+        if (_serialized === undefined) return id;
+        return Object.assign(Object.create(Object.getPrototypeOf(id)), id, {
+            _serialized,
+        });
     }
 }
 

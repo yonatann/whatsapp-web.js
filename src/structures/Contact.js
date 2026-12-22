@@ -196,7 +196,7 @@ class Contact extends Base {
 
                 contact = await window
                     .require('WAWebCollections')
-                    .Contact.find(lid._serialized || lid.$1);
+                    .Contact.find(window.WWebJS.getIdString(lid));
             }
             await window
                 .require('WAWebBlockContactAction')

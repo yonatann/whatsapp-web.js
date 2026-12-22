@@ -35,8 +35,6 @@ class Message extends Base {
          * ID that represents the message
          * @type {object}
          */
-        // Normalize id: WhatsApp Web changed _serialized to $1 in 2026-07 update.
-        // Keep _serialized always populated for backward compatibility.
         this.id = Base._normalizeId(data.id);
 
         /**
@@ -77,7 +75,7 @@ class Message extends Base {
          */
         this.from =
             typeof data.from === 'object' && data.from !== null
-                ? data.from._serialized || data.from.$1
+                ? Base._idString(data.from)
                 : data.from;
 
         /**
@@ -89,7 +87,7 @@ class Message extends Base {
          */
         this.to =
             typeof data.to === 'object' && data.to !== null
-                ? data.to._serialized || data.to.$1
+                ? Base._idString(data.to)
                 : data.to;
 
         /**
@@ -98,7 +96,7 @@ class Message extends Base {
          */
         this.author =
             typeof data.author === 'object' && data.author !== null
-                ? data.author._serialized || data.author.$1
+                ? Base._idString(data.author)
                 : data.author;
 
         /**
@@ -213,13 +211,12 @@ class Message extends Base {
                       groupName: data.inviteGrpName,
                       fromId:
                           typeof data.from === 'object' &&
-                          (data.from._serialized || data.from.$1)
-                              ? data.from._serialized || data.from.$1
+                          Base._idString(data.from)
+                              ? Base._idString(data.from)
                               : data.from,
                       toId:
-                          typeof data.to === 'object' &&
-                          (data.to._serialized || data.to.$1)
-                              ? data.to._serialized || data.to.$1
+                          typeof data.to === 'object' && Base._idString(data.to)
+                              ? Base._idString(data.to)
                               : data.to,
                   }
                 : undefined;

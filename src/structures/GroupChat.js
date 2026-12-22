@@ -156,7 +156,7 @@ class GroupChat extends Chat {
                 };
 
                 for (let pWid of participantWids) {
-                    const pId = pWid._serialized || pWid.$1;
+                    const pId = window.WWebJS.getIdString(pWid);
                     pWid =
                         pWid.server === 'lid'
                             ? window
@@ -172,7 +172,7 @@ class GroupChat extends Chat {
 
                     if (
                         groupParticipants.some(
-                            (p) => (p._serialized || p.$1) === pId,
+                            (p) => window.WWebJS.getIdString(p) === pId,
                         )
                     ) {
                         participantData[pId].code = 409;
@@ -224,7 +224,7 @@ class GroupChat extends Chat {
                                 .require('WAWebChatSendMessages')
                                 .sendGroupInviteMessage(
                                     userChat,
-                                    group.id._serialized || group.id.$1,
+                                    window.WWebJS.getIdString(group.id),
                                     groupName,
                                     rpcResult.inviteV4Code,
                                     rpcResult.inviteV4CodeExp,
@@ -275,10 +275,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized || lid?.$1,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized || phone?.$1,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),
@@ -313,10 +313,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized || lid?.$1,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized || phone?.$1,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),
@@ -351,10 +351,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized || lid?.$1,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized || phone?.$1,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),

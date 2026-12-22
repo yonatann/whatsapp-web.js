@@ -33,6 +33,7 @@ const {
     Broadcast,
     ScheduledEvent,
 } = require('./structures');
+const Base = require('./structures/Base');
 const NoAuth = require('./authStrategies/NoAuth');
 const { exposeFunctionIfAbsent } = require('./util/Puppeteer');
 
@@ -1179,7 +1180,7 @@ class Client extends EventEmitter {
                             const timestamp = reaction.reactionTimestamp / 1000;
                             const sender = reaction.author ?? reaction.from;
                             const senderUserJid =
-                                sender._serialized || sender.$1;
+                                window.WWebJS.getIdString(sender);
 
                             return {
                                 ...reaction,
@@ -1208,14 +1209,14 @@ class Client extends EventEmitter {
                             const timestamp = vote.t / 1000;
                             const sender = vote.author ?? vote.from;
                             const senderUserJid =
-                                sender._serialized || sender.$1;
+                                window.WWebJS.getIdString(sender);
 
                             let parentMessage = Msg.get(
-                                parentMsgKey._serialized || parentMsgKey.$1,
+                                window.WWebJS.getIdString(parentMsgKey),
                             );
                             if (!parentMessage) {
                                 const fetched = await Msg.getMessagesById([
-                                    parentMsgKey._serialized || parentMsgKey.$1,
+                                    window.WWebJS.getIdString(parentMsgKey),
                                 ]);
                                 parentMessage = fetched?.messages?.[0] || null;
                             }
@@ -1841,7 +1842,7 @@ class Client extends EventEmitter {
                 .joinGroupViaInvite(inviteCode);
         }, inviteCode);
 
-        return res.gid._serialized || res.gid.$1;
+        return Base._idString(res.gid);
     }
 
     /**
@@ -2385,8 +2386,9 @@ class Client extends EventEmitter {
                         (participant.wid = window
                             .require('WAWebApiContact')
                             .getPhoneNumber(participant.wid));
-                    const participantId =
-                        participant.wid._serialized || participant.wid.$1;
+                    const participantId = window.WWebJS.getIdString(
+                        participant.wid,
+                    );
                     const statusCode = participant.error || 200;
 
                     if (autoSendInviteV4 && statusCode === 403) {
@@ -2402,8 +2404,9 @@ class Client extends EventEmitter {
                                     (await window
                                         .require('WAWebCollections')
                                         .Chat.find(participant.wid)),
-                                createGroupResult.wid._serialized ||
-                                    createGroupResult.wid.$1,
+                                window.WWebJS.getIdString(
+                                    createGroupResult.wid,
+                                ),
                                 createGroupResult.subject,
                                 participant.invite_code,
                                 participant.invite_code_exp,
@@ -2877,7 +2880,7 @@ class Client extends EventEmitter {
             let chatIds = window
                 .require('WAWebCollections')
                 .Blocklist.getModelsArray()
-                .map((a) => a.id._serialized || a.id.$1);
+                .map((a) => window.WWebJS.getIdString(a.id));
             return Promise.all(
                 chatIds.map((id) => window.WWebJS.getContact(id)),
             );
@@ -2939,7 +2942,7 @@ class Client extends EventEmitter {
                 const chats = window
                     .require('WAWebCollections')
                     .Chat.filter((e) =>
-                        chatIds.includes(e.id._serialized || e.id.$1),
+                        chatIds.includes(window.WWebJS.getIdString(e.id)),
                     );
 
                 let actions = labels.map((label) => ({
@@ -3321,8 +3324,8 @@ class Client extends EventEmitter {
                         await window.WWebJS.enforceLidAndPnRetrieval(userId);
 
                     return {
-                        lid: lid?._serialized || lid?.$1,
-                        pn: phone?._serialized || phone?.$1,
+                        lid: window.WWebJS.getIdString(lid),
+                        pn: window.WWebJS.getIdString(phone),
                     };
                 }),
             );
@@ -3397,7 +3400,7 @@ class Client extends EventEmitter {
                 const _w = window
                     .require('WAWebJidToWid')
                     .userJidToUserWid(serialized.chatJid);
-                return _w._serialized || _w.$1;
+                return window.WWebJS.getIdString(_w);
             })();
             delete serialized.chatJid;
 

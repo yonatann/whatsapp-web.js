@@ -605,7 +605,7 @@ exports.LoadUtils = () => {
 
         return window
             .require('WAWebCollections')
-            .Msg.get(newMsgKey._serialized || newMsgKey.$1);
+            .Msg.get(window.WWebJS.getIdString(newMsgKey));
     };
 
     window.WWebJS.editMessage = async (msg, content, options = {}) => {
@@ -650,7 +650,7 @@ exports.LoadUtils = () => {
             .sendMessageEdit(msg, content, internalOptions);
         return window
             .require('WAWebCollections')
-            .Msg.get(msg.id._serialized || msg.id.$1);
+            .Msg.get(window.WWebJS.getIdString(msg.id));
     };
 
     window.WWebJS.toStickerData = async (mediaInfo) => {
@@ -853,16 +853,15 @@ exports.LoadUtils = () => {
             msg.replyButtons = JSON.parse(JSON.stringify(msg.replyButtons));
         }
 
+        // Callers read `id._serialized`, which message keys no longer have, so fill it in here.
+        const idString = window.WWebJS.getIdString(msg.id);
         if (typeof msg.id.remote === 'object') {
             msg.id = Object.assign({}, msg.id, {
-                remote: msg.id.remote._serialized || msg.id.remote.$1,
+                remote: window.WWebJS.getIdString(msg.id.remote),
             });
         }
-
-        // WhatsApp Web changed _serialized to $1 in message IDs (2026-07 update).
-        // Normalize here so all downstream Node.js code can keep using _serialized.
-        if (msg.id && msg.id._serialized == null && msg.id.$1 != null) {
-            msg.id = Object.assign({}, msg.id, { _serialized: msg.id.$1 });
+        if (msg.id._serialized == null && idString) {
+            msg.id = Object.assign({}, msg.id, { _serialized: idString });
         }
 
         delete msg.pendingAckUpdate;
@@ -984,7 +983,7 @@ exports.LoadUtils = () => {
             model.isGroup = true;
             const chatWid = window
                 .require('WAWebWidFactory')
-                .createWid(chat.id._serialized || chat.id.$1);
+                .createWid(window.WWebJS.getIdString(chat.id));
             const groupMetadata =
                 window.require('WAWebCollections').GroupMetadata ||
                 window.require('WAWebCollections').WAWebGroupMetadataCollection;
@@ -1435,7 +1434,7 @@ exports.LoadUtils = () => {
         const _meUser = window
             .require('WAWebUserPrefsMeUser')
             .getMaybeMePnUser();
-        let userId = _meUser._serialized || _meUser.$1;
+        let userId = window.WWebJS.getIdString(_meUser);
 
         const stanza = window.require('WAWap').wap(
             'call',
@@ -1749,7 +1748,7 @@ exports.LoadUtils = () => {
                                     const _w = window
                                         .require('WAWebWidFactory')
                                         .createWid(p.jid);
-                                    return _w._serialized || _w.$1;
+                                    return window.WWebJS.getIdString(_w);
                                 })(),
                                 ...(error
                                     ? {
@@ -1774,7 +1773,7 @@ exports.LoadUtils = () => {
                                     participant.participantArgs[0]
                                         .participantJid,
                                 );
-                            return _w._serialized || _w.$1;
+                            return window.WWebJS.getIdString(_w);
                         })(),
                         message: 'ServerStatusCodeError',
                     });
