@@ -156,7 +156,7 @@ class GroupChat extends Chat {
                 };
 
                 for (let pWid of participantWids) {
-                    const pId = pWid._serialized;
+                    const pId = window.WWebJS.getIdString(pWid);
                     pWid =
                         pWid.server === 'lid'
                             ? window
@@ -170,7 +170,11 @@ class GroupChat extends Chat {
                         isInviteV4Sent: false,
                     };
 
-                    if (groupParticipants.some((p) => p._serialized === pId)) {
+                    if (
+                        groupParticipants.some(
+                            (p) => window.WWebJS.getIdString(p) === pId,
+                        )
+                    ) {
                         participantData[pId].code = 409;
                         participantData[pId].message = errorCodes[409];
                         continue;
@@ -209,13 +213,10 @@ class GroupChat extends Chat {
                         if (
                             rpcResult.name ===
                                 'ParticipantRequestCodeCanBeSent' &&
-                            (userChat =
-                                window
-                                    .require('WAWebCollections')
-                                    .Chat.get(pWid) ||
-                                (await window
-                                    .require('WAWebCollections')
-                                    .Chat.find(pWid)))
+                            (userChat = await window.WWebJS.getChat(
+                                pWid._serialized,
+                                { getAsModel: false },
+                            ))
                         ) {
                             const groupName =
                                 group.formattedTitle || group.name;
@@ -223,7 +224,7 @@ class GroupChat extends Chat {
                                 .require('WAWebChatSendMessages')
                                 .sendGroupInviteMessage(
                                     userChat,
-                                    group.id._serialized,
+                                    window.WWebJS.getIdString(group.id),
                                     groupName,
                                     rpcResult.inviteV4Code,
                                     rpcResult.inviteV4CodeExp,
@@ -274,10 +275,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),
@@ -312,10 +313,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),
@@ -350,10 +351,10 @@ class GroupChat extends Chat {
 
                             return (
                                 chat.groupMetadata.participants.get(
-                                    lid?._serialized,
+                                    window.WWebJS.getIdString(lid),
                                 ) ||
                                 chat.groupMetadata.participants.get(
-                                    phone?._serialized,
+                                    window.WWebJS.getIdString(phone),
                                 )
                             );
                         }),
@@ -416,14 +417,25 @@ class GroupChat extends Chat {
                 let descId = chat.groupMetadata.descId;
                 let newId = await window.require('WAWebMsgKey').newId();
                 try {
-                    await window
-                        .require('WAWebGroupModifyInfoJob')
-                        .setGroupDescription(
+                    const { setGroupDescription } = window.require(
+                        'WAWebGroupModifyInfoJob',
+                    );
+                    // Current WhatsApp Web takes one object, older builds four arguments.
+                    if (setGroupDescription.length <= 1) {
+                        await setGroupDescription({
+                            groupWid: chatWid,
+                            desc: description,
+                            newDescId: newId,
+                            prevDescId: descId,
+                        });
+                    } else {
+                        await setGroupDescription(
                             chatWid,
                             description,
                             newId,
                             descId,
                         );
+                    }
                     return true;
                 } catch (err) {
                     if (err.name === 'ServerStatusCodeError') return false;

@@ -2,6 +2,23 @@ exports.LoadUtils = () => {
     window.WWebJS = {};
 
     /**
+     * The serialized string of a WhatsApp id (chat id or message key), on old and new builds.
+     * Since July 2026 message keys have no `_serialized`: the text sits in a minified field that
+     * `toString()` returns. The field (`$1` today) is read only when it is a string: chat ids have a
+     * method of that name, and a plain copy of a key has the field but no `toString()`.
+     * @param {object|string|null|undefined} id
+     * @returns {string|undefined} undefined when there is no usable id, so callers can skip a lookup
+     */
+    window.WWebJS.getIdString = (id) => {
+        if (id == null) return undefined;
+        if (typeof id === 'string') return id || undefined;
+        if (typeof id._serialized === 'string') return id._serialized;
+        if (typeof id.$1 === 'string') return id.$1;
+        const text = String(id);
+        return text && !text.startsWith('[object') ? text : undefined;
+    };
+
+    /**
      * Helper function that compares between two WWeb versions. Its purpose is to help the developer to choose the correct code implementation depending on the comparison value and the WWeb version.
      * @param {string} lOperand The left operand for the WWeb version string to compare with
      * @param {string} operator The comparison operator
@@ -481,6 +498,12 @@ exports.LoadUtils = () => {
             ...extraOptions,
         };
 
+        // MediaData is a model whose private __x_id field collides with Msg's
+        // internal id field when its enumerable properties are spread above,
+        // breaking getValidatedSender() during Msg initialization.
+        if (message.__x_id) {
+            delete message.__x_id;
+        }
         // Bot's won't reply if canonicalUrl is set (linking)
         if (botOptions) {
             delete message.canonicalUrl;
@@ -580,9 +603,16 @@ exports.LoadUtils = () => {
 
         if (options.waitUntilMsgSent) await sendMsgResultPromise;
 
-        return window
-            .require('WAWebCollections')
-            .Msg.get(newMsgKey._serialized);
+        // WhatsApp may store the message we just sent under the chat's @lid address, so its key
+        // differs from the one built here. Fall back to the message id, which is the same in both:
+        // reporting a delivered message as missing makes callers send it again.
+        const { Msg } = window.require('WAWebCollections');
+        return (
+            Msg.get(window.WWebJS.getIdString(newMsgKey)) ||
+            (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
+                (m) => m?.id?.fromMe && m.id.id === newMsgKey.id,
+            )
+        );
     };
 
     window.WWebJS.editMessage = async (msg, content, options = {}) => {
@@ -625,7 +655,9 @@ exports.LoadUtils = () => {
         await window
             .require('WAWebSendMessageEditAction')
             .sendMessageEdit(msg, content, internalOptions);
-        return window.require('WAWebCollections').Msg.get(msg.id._serialized);
+        return window
+            .require('WAWebCollections')
+            .Msg.get(window.WWebJS.getIdString(msg.id));
     };
 
     window.WWebJS.toStickerData = async (mediaInfo) => {
@@ -828,10 +860,15 @@ exports.LoadUtils = () => {
             msg.replyButtons = JSON.parse(JSON.stringify(msg.replyButtons));
         }
 
+        // Callers read `id._serialized`, which message keys no longer have, so fill it in here.
+        const idString = window.WWebJS.getIdString(msg.id);
         if (typeof msg.id.remote === 'object') {
             msg.id = Object.assign({}, msg.id, {
-                remote: msg.id.remote._serialized,
+                remote: window.WWebJS.getIdString(msg.id.remote),
             });
+        }
+        if (msg.id._serialized == null && idString) {
+            msg.id = Object.assign({}, msg.id, { _serialized: idString });
         }
 
         delete msg.pendingAckUpdate;
@@ -917,12 +954,33 @@ exports.LoadUtils = () => {
         };
     };
 
+    /**
+     * Build a model per item, dropping the ones that fail, so one broken chat or contact does not
+     * cost the caller the whole list. Rejects when every item fails: that is an outage, not an
+     * empty account.
+     */
+    window.WWebJS.settleModels = async (label, items, build) => {
+        const results = await Promise.allSettled(
+            items.map(async (item) => build(item)),
+        );
+        const failed = results.filter((r) => r.status === 'rejected');
+        if (failed.length) {
+            if (failed.length === items.length) throw failed[0].reason;
+            console.warn(
+                `[${label}] skipped ${failed.length} of ${items.length}`,
+                failed[0].reason,
+            );
+        }
+        return results
+            .filter((r) => r.status === 'fulfilled')
+            .map((r) => r.value);
+    };
+
     window.WWebJS.getChats = async () => {
         const chats = window.require('WAWebCollections').Chat.getModelsArray();
-        const chatPromises = chats.map((chat) =>
+        return await window.WWebJS.settleModels('getChats', chats, (chat) =>
             window.WWebJS.getChatModel(chat),
         );
-        return await Promise.all(chatPromises);
     };
 
     window.WWebJS.getChannels = async () => {
@@ -953,11 +1011,16 @@ exports.LoadUtils = () => {
             model.isGroup = true;
             const chatWid = window
                 .require('WAWebWidFactory')
-                .createWid(chat.id._serialized);
+                .createWid(window.WWebJS.getIdString(chat.id));
             const groupMetadata =
                 window.require('WAWebCollections').GroupMetadata ||
                 window.require('WAWebCollections').WAWebGroupMetadataCollection;
-            await groupMetadata.update(chatWid);
+            // A failed refresh keeps the metadata already loaded instead of failing the chat.
+            try {
+                await groupMetadata.update(chatWid);
+            } catch (err) {
+                console.warn('[getChatModel] group refresh failed', err);
+            }
             const { toPn } = window.require('WAWebLidMigrationUtils');
             const serializedMetadata = chat.groupMetadata.serialize();
             for (const p of serializedMetadata.participants || []) {
@@ -981,21 +1044,21 @@ exports.LoadUtils = () => {
 
         model.lastMessage = null;
         if (model.msgs && model.msgs.length) {
-            const lastMessage = chat.lastReceivedKey
-                ? window
-                      .require('WAWebCollections')
-                      .Msg.get(chat.lastReceivedKey._serialized) ||
-                  (
-                      await window
-                          .require('WAWebCollections')
-                          .Msg.getMessagesById([
-                              chat.lastReceivedKey._serialized,
-                          ])
-                  )?.messages?.[0]
-                : null;
-            lastMessage &&
-                (model.lastMessage =
-                    window.WWebJS.getMessageModel(lastMessage));
+            // A last message that cannot be read must not cost the caller the whole chat.
+            try {
+                const { Msg } = window.require('WAWebCollections');
+                const lastKey = window.WWebJS.getIdString(chat.lastReceivedKey);
+                const lastMessage = lastKey
+                    ? Msg.get(lastKey) ||
+                      (await Msg.getMessagesById([lastKey]))?.messages?.[0]
+                    : null;
+                if (lastMessage) {
+                    model.lastMessage =
+                        window.WWebJS.getMessageModel(lastMessage);
+                }
+            } catch (err) {
+                console.warn('[getChatModel] last message unavailable', err);
+            }
         }
 
         delete model.msgs;
@@ -1085,8 +1148,10 @@ exports.LoadUtils = () => {
         const contacts = window
             .require('WAWebCollections')
             .Contact.getModelsArray();
-        return Promise.all(
-            contacts.map(async (contact) => {
+        return window.WWebJS.settleModels(
+            'getContacts',
+            contacts,
+            async (contact) => {
                 if (contact.isBusiness || contact.isEnterprise) {
                     await window
                         .require('WAWebCollections')
@@ -1094,7 +1159,7 @@ exports.LoadUtils = () => {
                         .catch(() => {});
                 }
                 return window.WWebJS.getContactModel(contact);
-            }),
+            },
         );
     };
 
@@ -1114,53 +1179,61 @@ exports.LoadUtils = () => {
         });
     };
 
+    // Resolve a live Msg model from a serialized MsgKey string: the string get, then a scan of
+    // the loaded models by `String(id)`, then WhatsApp's database for messages not in memory.
+    //
+    // The database is keyed by the serialized string. `getMessagesById` hands its argument straight
+    // to IndexedDB, so a MsgKey object throws "The parameter is not a valid key" and `undefined`
+    // throws "No key or key range specified". Rows may be stored under the chat's other address
+    // (@lid instead of @c.us or the reverse), so that form of the key is tried too.
+    window.WWebJS.resolveMsgModelById = async (msgId) => {
+        if (msgId == null) return null;
+        const { Msg } = window.require('WAWebCollections');
+        let msg = Msg.get(msgId);
+        if (msg) return msg;
+        const idStr = window.WWebJS.getIdString(msgId) ?? String(msgId);
+        msg = (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
+            (m) => String(m?.id) === idStr,
+        );
+        if (msg) return msg;
+
+        let key = null;
+        const keyStrings = [idStr];
+        try {
+            key = window.require('WAWebMsgKey').fromString(idStr);
+            const alternate = window.WWebJS.getIdString(
+                window
+                    .require('WAWebLidMigrationUtils')
+                    .getAlternateMsgKey?.(key),
+            );
+            if (alternate && alternate !== idStr) keyStrings.push(alternate);
+        } catch {
+            // Not a parseable key, or no other address for it: the plain string is all there is.
+        }
+
+        for (const k of keyStrings) {
+            msg = Msg.get(k);
+            if (msg) return msg;
+        }
+        // The key object goes last, for builds whose lookup wanted one; today it is an invalid DB key.
+        for (const k of key ? [...keyStrings, key] : keyStrings) {
+            try {
+                msg = (await Msg.getMessagesById([k]))?.messages?.[0];
+                // An unknown key can come back as an empty placeholder: accept only what was asked.
+                if (msg && keyStrings.includes(String(msg.id))) return msg;
+            } catch (e) {
+                console.warn('[resolveMsgModelById] lookup failed', e?.name);
+            }
+        }
+        return null;
+    };
+
     /**
      * Resolves the media blob and metadata for a message.
      * Shared by downloadMedia and downloadMediaStream.
      * @param {string} msgId
      * @returns {Promise<{blob: Blob, mimetype: string, filename: string, filesize: number}|null>}
      */
-    // Resolve a live Msg model from a serialized MsgKey string.
-    //
-    // WAWeb changed the MsgKey model: `msgKey._serialized` is now `undefined`
-    // (the collection only indexes by a MsgKey *object*), so:
-    //   • `Msg.get(serializedString)` MISSES — it used to hit.
-    //   • `Msg.getMessagesById([serializedString])` no longer parses the
-    //     string into a key and calls `IDBObjectStore.get(undefined)`, which
-    //     throws "No key or key range specified" — the failure that made
-    //     get_message_media return "Error getting message media by message
-    //     key" for every media message.
-    // Resolve defensively: try the string get (cheap, still works on older
-    // builds), then scan the in-memory models by `String(id)` (covers every
-    // loaded message — all a media request can target), then rebuild a proper
-    // MsgKey via `WAWebMsgKey.fromString` for messages evicted from memory.
-    window.WWebJS.resolveMsgModelById = async (msgId) => {
-        if (msgId == null) return null;
-        const { Msg } = window.require('WAWebCollections');
-        let msg = Msg.get(msgId);
-        if (msg) return msg;
-        const idStr = String(msgId);
-        msg = (Msg.getModelsArray?.() ?? Msg._models ?? []).find(
-            (m) => String(m?.id) === idStr,
-        );
-        if (msg) return msg;
-        try {
-            const key = window.require('WAWebMsgKey').fromString(idStr);
-            return (
-                Msg.get(key) ||
-                (await Msg.getMessagesById([key]))?.messages?.[0] ||
-                null
-            );
-        } catch (e) {
-            console.warn(
-                '[resolveMsgModelById] key-rebuild failed for',
-                idStr,
-                e,
-            );
-            return null;
-        }
-    };
-
     window.WWebJS.resolveMediaBlob = async (msgId) => {
         const msg = await window.WWebJS.resolveMsgModelById(msgId);
 
@@ -1393,9 +1466,10 @@ exports.LoadUtils = () => {
     };
 
     window.WWebJS.rejectCall = async (peerJid, id) => {
-        let userId = window
+        const _meUser = window
             .require('WAWebUserPrefsMeUser')
-            .getMaybeMePnUser()._serialized;
+            .getMaybeMePnUser();
+        let userId = window.WWebJS.getIdString(_meUser);
 
         const stanza = window.require('WAWap').wap(
             'call',
@@ -1705,9 +1779,12 @@ exports.LoadUtils = () => {
                                       .membershipRequestsActionRejectParticipantMixins
                                       ?.value.error;
                             return {
-                                requesterId: window
-                                    .require('WAWebWidFactory')
-                                    .createWid(p.jid)._serialized,
+                                requesterId: (() => {
+                                    const _w = window
+                                        .require('WAWebWidFactory')
+                                        .createWid(p.jid);
+                                    return window.WWebJS.getIdString(_w);
+                                })(),
                                 ...(error
                                     ? {
                                           error: +error,
@@ -1724,11 +1801,15 @@ exports.LoadUtils = () => {
                     }
                 } else {
                     result.push({
-                        requesterId: window
-                            .require('WAWebJidToWid')
-                            .userJidToUserWid(
-                                participant.participantArgs[0].participantJid,
-                            )._serialized,
+                        requesterId: (() => {
+                            const _w = window
+                                .require('WAWebJidToWid')
+                                .userJidToUserWid(
+                                    participant.participantArgs[0]
+                                        .participantJid,
+                                );
+                            return window.WWebJS.getIdString(_w);
+                        })(),
                         message: 'ServerStatusCodeError',
                     });
                 }
